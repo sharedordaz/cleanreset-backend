@@ -35,3 +35,5 @@ CREATE TABLE "daily_entry_tools" (
   CONSTRAINT "daily_entry_tools_entry_id_fkey" FOREIGN KEY ("entry_id") REFERENCES "daily_entries"("id") ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT "daily_entry_tools_tool_code_fkey" FOREIGN KEY ("tool_code") REFERENCES "tools"("code") ON DELETE RESTRICT ON UPDATE CASCADE
 );
+
+-- Daily entries and tool catalog. Entry ownership and used-tool associations cascade or remain protected as designed.

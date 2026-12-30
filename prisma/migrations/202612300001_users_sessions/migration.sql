@@ -1,3 +1,5 @@
+-- Users and opaque sessions. Sessions hash bearer secrets and cascade when their account is deleted.
+
 CREATE TABLE "users" (
   "id" UUID NOT NULL,
   "username" VARCHAR(40) NOT NULL,

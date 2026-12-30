@@ -4,6 +4,7 @@ import request from "supertest";
 import type { Express } from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+// Opt-in HTTP/PostgreSQL acceptance test. It starts only when RUN_TESTCONTAINERS=1.
 const enabled = process.env.RUN_TESTCONTAINERS === "1";
 describe.skipIf(!enabled)("PostgreSQL-backed API acceptance", () => {
   let container: StartedPostgreSqlContainer;

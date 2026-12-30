@@ -33,4 +33,6 @@ describe("calculateStreaks", () => {
       { date: "2026-12-30", relapseLevel: "safe" },
     ])).toEqual({ cleanDays: 2, recordDays: 2 });
   });
+
+  // Unit tests exercise pending today, completed today, relapses, gaps, records, and empty accounts.
 });

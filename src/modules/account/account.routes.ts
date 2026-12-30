@@ -4,6 +4,7 @@ import { deleteAccountSchema, passwordSchema, patchAccountSchema } from "./accou
 import { changePassword, deleteAccount, getMe, patchMe } from "./account.service";
 
 export const accountRouter = Router();
+// Protected profile and account operations.
 accountRouter.use(requireAuth);
 
 accountRouter.get("/", async (request, response) => response.json(await getMe(authenticated(request).userId)));

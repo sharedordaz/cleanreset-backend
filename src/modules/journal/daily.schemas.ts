@@ -21,3 +21,5 @@ export const historyQuerySchema = z.object({
 
 export const calendarQuerySchema = z.object({ from: dateSchema, to: dateSchema }).strict();
 export const levelQuerySchema = z.object({ level: levelSchema.optional() }).strict();
+
+// Strict validation for journal routes. Zod converts invalid input into stable field-aware API errors.

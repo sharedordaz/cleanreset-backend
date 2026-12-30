@@ -15,6 +15,8 @@ const authLimiter = rateLimit({
   handler: (_request, response) => response.status(429).json({ code: "RATE_LIMITED" }),
 });
 
+// Public authentication HTTP routes.
+
 authRouter.post("/register", authLimiter, async (request, response) => {
   const input = registerSchema.parse(request.body);
   response.status(201).json(await register(input));

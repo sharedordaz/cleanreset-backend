@@ -6,4 +6,6 @@ declare global {
   }
 }
 
+// Type augmentation: make authenticated identity available to TypeScript route handlers.
+
 export {};

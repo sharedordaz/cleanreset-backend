@@ -1,3 +1,5 @@
+// Prisma data model. @map names map camelCase fields to the snake_case PostgreSQL contract.
+
 generator client {
   provider = "prisma-client-js"
 }

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+// Strict request schemas for public authentication; unknown fields are rejected.
 export const registerSchema = z.object({
   username: z.string().trim().min(1).max(40).transform((value) => value.toLowerCase()),
   displayName: z.string().trim().min(1).max(80),

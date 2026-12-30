@@ -16,6 +16,6 @@ export const errorMiddleware: ErrorRequestHandler = (error, _request, response, 
     response.status(413).json({ code: "PAYLOAD_TOO_LARGE" });
     return;
   }
-  // Deliberately omit error messages and request data; journals and credentials are sensitive.
+  // Central error boundary: never reveal Prisma, stack, SQL, credentials, or journal details to clients.
   response.status(500).json({ code: "INTERNAL_ERROR" });
 };

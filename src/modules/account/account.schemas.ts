@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+// Strict account request schemas with normalized usernames and bounded text fields.
+
 export const patchAccountSchema = z.object({
   displayName: z.string().trim().min(1).max(80).optional(),
   username: z.string().trim().min(1).max(40).transform((value) => value.toLowerCase()).optional(),

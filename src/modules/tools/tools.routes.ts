@@ -14,3 +14,6 @@ toolsRouter.get("/", async (request, response) => {
   });
   response.json({ items });
 });
+
+// Protected catalog endpoint for tools selectable in the mobile journal.
+// Explains authenticated active-tool filtering and stable sort order.

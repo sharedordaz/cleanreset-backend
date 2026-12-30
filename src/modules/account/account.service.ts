@@ -5,6 +5,8 @@ import { prisma } from "../../config/prisma";
 import { systemClock } from "../../config/clock";
 import { ApiError } from "../../shared/api-error";
 
+// Account use cases and public profile projection.
+
 const publicUser = {
   id: true, username: true, displayName: true, email: true, createdAt: true,
   timeZone: true, reminderTime: true, plan: true, premiumExpiresAt: true,
@@ -17,12 +19,17 @@ function accountError(error: unknown): never {
 }
 
 function profile(user: Awaited<ReturnType<typeof findUser>>) {
+  // Lifetime is always premium. Monthly/annual expire exactly at their timestamp; equality is expired.
   const premium = user.plan === "lifetime" ||
     ((user.plan === "monthly" || user.plan === "annual") && user.premiumExpiresAt !== null && user.premiumExpiresAt > systemClock());
+
   return {
+    // Explicit field projection prevents passwordHash, internal IDs, or relation objects from escaping.
     id: user.id, username: user.username, displayName: user.displayName, email: user.email,
     createdAt: user.createdAt.toISOString(), timeZone: user.timeZone,
-    reminderTime: user.reminderTime ? `${String(user.reminderTime.getUTCHours()).padStart(2, "0")}:${String(user.reminderTime.getUTCMinutes()).padStart(2, "0")}` : null,
+    reminderTime: user.reminderTime
+      ? `${String(user.reminderTime.getUTCHours()).padStart(2, "0")}:${String(user.reminderTime.getUTCMinutes()).padStart(2, "0")}`
+      : null,
     plan: user.plan, isPremium: premium, premiumExpiresAt: user.premiumExpiresAt?.toISOString() ?? null,
   };
 }
@@ -38,6 +45,7 @@ export async function getMe(userId: string) { return profile(await findUser(user
 export async function patchMe(userId: string, input: {
   displayName?: string | undefined; username?: string | undefined; timeZone?: string | undefined; reminderTime?: string | null | undefined;
 }) {
+  // Start with only server-managed updatedAt; add only fields the client submitted.
   const data: { displayName?: string; username?: string; timeZone?: string; reminderTime?: Date | null; updatedAt: Date } = { updatedAt: systemClock() };
   if (input.displayName !== undefined) data.displayName = input.displayName;
   if (input.username !== undefined) data.username = input.username;
@@ -45,6 +53,8 @@ export async function patchMe(userId: string, input: {
     if (!DateTime.now().setZone(input.timeZone).isValid) throw new ApiError(400, "INVALID_TIME_ZONE", "timeZone");
     data.timeZone = input.timeZone;
   }
+
+  // reminderTime:null removes the preference; an HH:mm string is stored at UTC midnight for Prisma TIME(0).
   if (Object.hasOwn(input, "reminderTime")) {
     data.reminderTime = input.reminderTime === null ? null : new Date(`1970-01-01T${input.reminderTime}:00.000Z`);
   }
@@ -55,10 +65,14 @@ export async function patchMe(userId: string, input: {
 }
 
 export async function changePassword(userId: string, currentPassword: string, newPassword: string) {
+  // Verify the existing password before replacing it or revoking sessions.
   const account = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
   if (!account || !(await argon2.verify(account.passwordHash, currentPassword).catch(() => false))) throw new ApiError(401, "INVALID_CREDENTIALS");
+
   const passwordHash = await argon2.hash(newPassword, { type: argon2.argon2id });
   const now = systemClock();
+
+  // Password rotation and session revocation execute in one transaction.
   await prisma.$transaction([
     prisma.user.update({ where: { id: userId }, data: { passwordHash, updatedAt: now } }),
     prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } }),
@@ -66,7 +80,10 @@ export async function changePassword(userId: string, currentPassword: string, ne
 }
 
 export async function deleteAccount(userId: string, currentPassword: string) {
+  // Password confirmation is required even though the bearer session is already authenticated.
   const account = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
   if (!account || !(await argon2.verify(account.passwordHash, currentPassword).catch(() => false))) throw new ApiError(401, "INVALID_CREDENTIALS");
+
+  // Foreign keys cascade sessions and journal rows; tools remain as shared catalog records.
   await prisma.user.delete({ where: { id: userId } });
 }

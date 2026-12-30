@@ -15,3 +15,5 @@ progressRouter.get("/daily", async (request, response) => {
   const query = historyQuerySchema.parse(request.query);
   response.json(await history(authenticated(request).userId, query.before, query.limit));
 });
+
+// Protected progress and read-only journal-list routes.
