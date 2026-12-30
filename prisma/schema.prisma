@@ -1,0 +1,79 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String        @id @db.Uuid
+  username          String        @unique @db.VarChar(40)
+  displayName       String        @map("display_name") @db.VarChar(80)
+  email             String        @unique @db.VarChar(254)
+  passwordHash      String        @map("password_hash")
+  timeZone          String        @map("time_zone")
+  reminderTime      DateTime?     @map("reminder_time") @db.Time(0)
+  plan              String        @default("free") @db.VarChar(16)
+  premiumExpiresAt  DateTime?     @map("premium_expires_at") @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @default(now()) @map("updated_at") @db.Timestamptz(6)
+  sessions          Session[]
+  entries           DailyEntry[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String    @id @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model DailyEntry {
+  id           String           @id @db.Uuid
+  userId       String           @map("user_id") @db.Uuid
+  entryDate    DateTime         @map("entry_date") @db.Date
+  relapseLevel String           @map("relapse_level") @db.VarChar(16)
+  journal      String           @default("")
+  version      BigInt           @default(1)
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime         @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tools        DailyEntryTool[]
+
+  @@unique([userId, entryDate], map: "daily_entries_user_date_key")
+  @@index([userId, entryDate(sort: Desc)], map: "daily_entries_user_date_desc_idx")
+  @@map("daily_entries")
+}
+
+model Tool {
+  code         String           @id
+  relapseLevel String           @map("relapse_level") @db.VarChar(16)
+  title        String
+  description String
+  icon         String
+  sortOrder    Int              @map("sort_order")
+  active       Boolean          @default(true)
+  entries      DailyEntryTool[]
+
+  @@map("tools")
+}
+
+model DailyEntryTool {
+  entryId  String     @map("entry_id") @db.Uuid
+  toolCode String     @map("tool_code")
+  entry    DailyEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  tool     Tool       @relation(fields: [toolCode], references: [code], onDelete: Restrict)
+
+  @@id([entryId, toolCode])
+  @@map("daily_entry_tools")
+}

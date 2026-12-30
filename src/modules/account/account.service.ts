@@ -1,0 +1,72 @@
+import argon2 from "argon2";
+import { DateTime } from "luxon";
+import { Prisma } from "@prisma/client";
+import { prisma } from "../../config/prisma";
+import { systemClock } from "../../config/clock";
+import { ApiError } from "../../shared/api-error";
+
+const publicUser = {
+  id: true, username: true, displayName: true, email: true, createdAt: true,
+  timeZone: true, reminderTime: true, plan: true, premiumExpiresAt: true,
+} as const;
+
+function accountError(error: unknown): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")
+    throw new ApiError(409, "USERNAME_TAKEN", "username");
+  throw error;
+}
+
+function profile(user: Awaited<ReturnType<typeof findUser>>) {
+  const premium = user.plan === "lifetime" ||
+    ((user.plan === "monthly" || user.plan === "annual") && user.premiumExpiresAt !== null && user.premiumExpiresAt > systemClock());
+  return {
+    id: user.id, username: user.username, displayName: user.displayName, email: user.email,
+    createdAt: user.createdAt.toISOString(), timeZone: user.timeZone,
+    reminderTime: user.reminderTime ? `${String(user.reminderTime.getUTCHours()).padStart(2, "0")}:${String(user.reminderTime.getUTCMinutes()).padStart(2, "0")}` : null,
+    plan: user.plan, isPremium: premium, premiumExpiresAt: user.premiumExpiresAt?.toISOString() ?? null,
+  };
+}
+
+async function findUser(userId: string) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: publicUser });
+  if (!user) throw new ApiError(401, "UNAUTHENTICATED");
+  return user;
+}
+
+export async function getMe(userId: string) { return profile(await findUser(userId)); }
+
+export async function patchMe(userId: string, input: {
+  displayName?: string | undefined; username?: string | undefined; timeZone?: string | undefined; reminderTime?: string | null | undefined;
+}) {
+  const data: { displayName?: string; username?: string; timeZone?: string; reminderTime?: Date | null; updatedAt: Date } = { updatedAt: systemClock() };
+  if (input.displayName !== undefined) data.displayName = input.displayName;
+  if (input.username !== undefined) data.username = input.username;
+  if (input.timeZone !== undefined) {
+    if (!DateTime.now().setZone(input.timeZone).isValid) throw new ApiError(400, "INVALID_TIME_ZONE", "timeZone");
+    data.timeZone = input.timeZone;
+  }
+  if (Object.hasOwn(input, "reminderTime")) {
+    data.reminderTime = input.reminderTime === null ? null : new Date(`1970-01-01T${input.reminderTime}:00.000Z`);
+  }
+  try {
+    const user = await prisma.user.update({ where: { id: userId }, data, select: publicUser });
+    return profile(user);
+  } catch (error) { return accountError(error); }
+}
+
+export async function changePassword(userId: string, currentPassword: string, newPassword: string) {
+  const account = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+  if (!account || !(await argon2.verify(account.passwordHash, currentPassword).catch(() => false))) throw new ApiError(401, "INVALID_CREDENTIALS");
+  const passwordHash = await argon2.hash(newPassword, { type: argon2.argon2id });
+  const now = systemClock();
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: userId }, data: { passwordHash, updatedAt: now } }),
+    prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } }),
+  ]);
+}
+
+export async function deleteAccount(userId: string, currentPassword: string) {
+  const account = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+  if (!account || !(await argon2.verify(account.passwordHash, currentPassword).catch(() => false))) throw new ApiError(401, "INVALID_CREDENTIALS");
+  await prisma.user.delete({ where: { id: userId } });
+}

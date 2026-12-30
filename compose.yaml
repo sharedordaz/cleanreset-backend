@@ -1,0 +1,31 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: cleanreset
+      POSTGRES_USER: cleanreset
+      POSTGRES_PASSWORD: local-dev-only
+    ports:
+      - "5432:5432"
+    volumes:
+      - cleanreset-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cleanreset -d cleanreset"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://cleanreset:local-dev-only@db:5432/cleanreset?schema=public
+      PORT: 3000
+      SESSION_TTL_SECONDS: 604800
+      CORS_ORIGINS: http://localhost:8081
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: sh -c "npx prisma migrate deploy && node dist/src/server.js"
+volumes:
+  cleanreset-data:
