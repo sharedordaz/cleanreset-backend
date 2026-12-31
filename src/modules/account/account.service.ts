@@ -64,26 +64,31 @@ export async function patchMe(userId: string, input: {
   } catch (error) { return accountError(error); }
 }
 
-export async function changePassword(userId: string, currentPassword: string, newPassword: string) {
-  // Verify the existing password before replacing it or revoking sessions.
+async function verifiedPasswordHash(userId: string, currentPassword: string) {
   const account = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
   if (!account || !(await argon2.verify(account.passwordHash, currentPassword).catch(() => false))) throw new ApiError(401, "INVALID_CREDENTIALS");
+  return account.passwordHash;
+}
 
+export async function changePassword(userId: string, currentPassword: string, newPassword: string) {
+  const verifiedHash = await verifiedPasswordHash(userId, currentPassword);
   const passwordHash = await argon2.hash(newPassword, { type: argon2.argon2id });
   const now = systemClock();
 
-  // Password rotation and session revocation execute in one transaction.
-  await prisma.$transaction([
-    prisma.user.update({ where: { id: userId }, data: { passwordHash, updatedAt: now } }),
-    prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } }),
-  ]);
+  // Only the first rotation using this verified hash can succeed.
+  await prisma.$transaction(async (tx) => {
+    const changed = await tx.user.updateMany({
+      where: { id: userId, passwordHash: verifiedHash }, data: { passwordHash, updatedAt: now },
+    });
+    if (!changed.count) throw new ApiError(401, "INVALID_CREDENTIALS");
+    await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
+  });
 }
 
 export async function deleteAccount(userId: string, currentPassword: string) {
-  // Password confirmation is required even though the bearer session is already authenticated.
-  const account = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
-  if (!account || !(await argon2.verify(account.passwordHash, currentPassword).catch(() => false))) throw new ApiError(401, "INVALID_CREDENTIALS");
+  const passwordHash = await verifiedPasswordHash(userId, currentPassword);
 
   // Foreign keys cascade sessions and journal rows; tools remain as shared catalog records.
-  await prisma.user.delete({ where: { id: userId } });
+  const deleted = await prisma.user.deleteMany({ where: { id: userId, passwordHash } });
+  if (!deleted.count) throw new ApiError(401, "INVALID_CREDENTIALS");
 }

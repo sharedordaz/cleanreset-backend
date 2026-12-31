@@ -10,6 +10,7 @@
     "start": "node dist/src/server.js",
     "test": "vitest run",
     "test:integration": "RUN_TESTCONTAINERS=1 vitest run tests/integration/api.integration.ts",
+    "test:integration:local": "RUN_LOCAL_POSTGRES=1 vitest run tests/integration/api.integration.ts",
     "test:watch": "vitest",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",

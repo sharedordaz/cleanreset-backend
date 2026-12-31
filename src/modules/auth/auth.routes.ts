@@ -1,7 +1,5 @@
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
-import { prisma } from "../../config/prisma";
-import { ApiError } from "../../shared/api-error";
 import { authenticated, requireAuth } from "./auth.middleware";
 import { loginSchema, registerSchema } from "./auth.schemas";
 import { login, logout, register } from "./auth.service";

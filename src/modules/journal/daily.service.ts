@@ -4,16 +4,17 @@ import { DateTime } from "luxon";
 import { prisma } from "../../config/prisma";
 import { dateOnlyToUtc, localToday, systemClock, utcToDateOnly } from "../../config/clock";
 import { ApiError } from "../../shared/api-error";
-import { findEntry } from "./daily.repository";
+import { entryRelations, findEntry } from "./daily.repository";
 import type { SaveEntryInput } from "./daily.types";
 
 class WriteConflict extends Error { }
 
 function sameContent(row: NonNullable<Awaited<ReturnType<typeof findEntry>>>, input: SaveEntryInput) {
-  // Tool sets are compared as sorted arrays, ignoring UI/request ordering and ignoring version and timestamps.
-  const codes = row.tools.map(({ toolCode }) => toolCode).sort();
-  return row.relapseLevel === input.relapseLevel && row.journal === input.journal &&
-    JSON.stringify(codes) === JSON.stringify([...input.usedTools].sort());
+  // The request schema and association primary key both guarantee unique codes.
+  if (row.relapseLevel !== input.relapseLevel || row.journal !== input.journal ||
+      row.tools.length !== input.usedTools.length) return false;
+  const requested = new Set(input.usedTools);
+  return row.tools.every(({ toolCode }) => requested.has(toolCode));
 }
 
 export function toEntry(row: NonNullable<Awaited<ReturnType<typeof findEntry>>>) {
@@ -47,49 +48,50 @@ export async function saveDay(userId: string, date: string, input: SaveEntryInpu
     const result = await prisma.$transaction(async (tx) => {
       const existing = await findEntry(tx, userId, date);
 
-      // Version zero is create-only. A stale edit version or stale update conflicts unless content is identical.
-      if (!existing && input.version !== 0) throw new WriteConflict();
-      if (existing && input.version !== Number(existing.version)) {
-        if (sameContent(existing, input)) return { row: existing, created: false };
-        throw new WriteConflict();
-      }
-
-      // A repeated exact payload is an idempotent 200 and must not increment the version.
+      // A retry with identical content succeeds even when the supplied version is stale.
       if (existing && sameContent(existing, input)) return { row: existing, created: false };
+      if ((existing?.version ?? 0n) !== BigInt(input.version)) throw new WriteConflict();
 
-      // Validate catalog codes before mutating. Retired tools remain usable only if already attached to this entry.
-      const toolRows = input.usedTools.length ? await tx.tool.findMany({ where: { code: { in: input.usedTools } } }) : [];
-      if (toolRows.length !== input.usedTools.length) throw new ApiError(400, "INVALID_TOOL", "usedTools");
-      const oldCodes = new Set(existing?.tools.map(({ toolCode }) => toolCode) ?? []);
-      if (toolRows.some((tool) => !tool.active && !oldCodes.has(tool.code))) throw new ApiError(400, "INVALID_TOOL", "usedTools");
-
-      const entryId = existing?.id ?? randomUUID();
-      if (!existing) {
-        // Creation writes the entry and associations in the same serializable transaction.
-        const row = await tx.dailyEntry.create({ data: {
-          id: entryId, userId, entryDate: dateOnlyToUtc(date), relapseLevel: input.relapseLevel,
-          journal: input.journal, version: 1n, createdAt: now, updatedAt: now,
-        }, include: { tools: { include: { tool: true } } } });
-        if (input.usedTools.length) await tx.dailyEntryTool.createMany({ data: input.usedTools.map((toolCode) => ({ entryId, toolCode })) });
-        return { row: await findEntry(tx, userId, date) ?? row, created: true };
+      // Retired tools may stay attached. Only new associations need catalog validation.
+      const oldCodes = new Set(existing?.tools.map(({ toolCode }) => toolCode));
+      const added = input.usedTools.filter(code => !oldCodes.has(code));
+      if (added.length) {
+        const active = await tx.tool.count({ where: { code: { in: added }, active: true } });
+        if (active !== added.length) throw new ApiError(400, "INVALID_TOOL", "usedTools");
       }
 
-      // updateMany atomically checks both owner/date and version; count zero means another write won.
-      const changed = await tx.dailyEntry.updateMany({
-        where: { id: existing.id, userId, entryDate: dateOnlyToUtc(date), version: BigInt(input.version) },
-        data: { relapseLevel: input.relapseLevel, journal: input.journal, version: { increment: 1n }, updatedAt: now },
-      });
-      if (changed.count !== 1) throw new WriteConflict();
+      const entryDate = dateOnlyToUtc(date);
+      const data = { relapseLevel: input.relapseLevel, journal: input.journal, updatedAt: now };
+      let row;
+      if (existing) {
+        // Check the version and return the new database values in the same statement.
+        [row] = await tx.dailyEntry.updateManyAndReturn({
+          where: { id: existing.id, userId, entryDate, version: existing.version },
+          data: { ...data, version: { increment: 1n } },
+        });
+        if (!row) throw new WriteConflict();
 
-      // Replace the complete used-tool set so removed tools are detached and added tools are attached together.
-      await tx.dailyEntryTool.deleteMany({ where: { entryId: existing.id } });
-      if (input.usedTools.length) await tx.dailyEntryTool.createMany({ data: input.usedTools.map((toolCode) => ({ entryId: existing.id, toolCode })) });
+        const requested = new Set(input.usedTools);
+        const removed = [...oldCodes].filter(code => !requested.has(code));
+        if (removed.length) {
+          await tx.dailyEntryTool.deleteMany({ where: { entryId: row.id, toolCode: { in: removed } } });
+        }
+      } else {
+        row = await tx.dailyEntry.create({
+          data: { ...data, id: randomUUID(), userId, entryDate, version: 1n, createdAt: now },
+        });
+      }
 
-      return { row: await findEntry(tx, userId, date) ?? existing, created: false };
-    });
+      const entryId = row.id;
+      if (added.length) {
+        await tx.dailyEntryTool.createMany({ data: added.map(toolCode => ({ entryId, toolCode })) });
+      }
+      const tools = input.usedTools.map(toolCode => ({ toolCode }));
+      return { row: { ...row, tools }, created: !existing };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     return { status: result.created ? 201 : 200, entry: toEntry(result.row) };
   } catch (error) {
-    // Only uniqueness, stale-write, and serializable transaction races are re-read. Other database errors stay internal.
+    // Only uniqueness, stale-write, and transaction write races are re-read. Other database errors stay internal.
     const target = error instanceof Prisma.PrismaClientKnownRequestError ? error.meta?.target : undefined;
     const targetText = (Array.isArray(target) ? target.join("_") : String(target ?? "")).toLowerCase();
     const isEntryUniqueRace = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" &&
@@ -108,7 +110,7 @@ export async function history(userId: string, before: string | undefined, limit:
   // limit + 1 tells us whether another row exists; entryDate < before makes before exclusive.
   const rows = await prisma.dailyEntry.findMany({
     where: { userId, ...(before ? { entryDate: { lt: dateOnlyToUtc(before) } } : {}) },
-    orderBy: { entryDate: "desc" }, take: limit + 1, include: { tools: { include: { tool: true } } },
+    orderBy: { entryDate: "desc" }, take: limit + 1, include: entryRelations,
   });
   const hasMore = rows.length > limit;
   const page = rows.slice(0, limit);
