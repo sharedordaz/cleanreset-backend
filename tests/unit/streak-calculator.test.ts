@@ -36,3 +36,12 @@ describe("calculateStreaks", () => {
 
   // Unit tests exercise pending today, completed today, relapses, gaps, records, and empty accounts.
 });
+
+it("handles unordered leap-day entries and ignores future days", () => {
+  expect(calculateStreaks("2024-03-01", [
+    { date: "2024-03-02", relapseLevel: "safe" },
+    { date: "2024-02-29", relapseLevel: "safe" },
+    { date: "2024-02-28", relapseLevel: "safe" },
+    { date: "2024-03-01", relapseLevel: "relapse" },
+  ])).toEqual({ cleanDays: 0, recordDays: 2 });
+});

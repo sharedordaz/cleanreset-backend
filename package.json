@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "prisma generate && tsc -p tsconfig.json",
-    "start": "node dist/server.js",
+    "start": "node dist/src/server.js",
     "test": "vitest run",
     "test:integration": "RUN_TESTCONTAINERS=1 vitest run tests/integration/api.integration.ts",
     "test:watch": "vitest",

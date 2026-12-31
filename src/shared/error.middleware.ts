@@ -12,6 +12,10 @@ export const errorMiddleware: ErrorRequestHandler = (error, _request, response, 
     response.status(400).json(field ? { code: "INVALID_REQUEST", field } : { code: "INVALID_REQUEST" });
     return;
   }
+  if (error?.type === "entity.parse.failed") {
+    response.status(400).json({ code: "INVALID_REQUEST" });
+    return;
+  }
   if (error && typeof error === "object" && "type" in error && error.type === "entity.too.large") {
     response.status(413).json({ code: "PAYLOAD_TOO_LARGE" });
     return;

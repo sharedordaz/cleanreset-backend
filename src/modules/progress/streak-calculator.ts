@@ -1,38 +1,35 @@
-import { DateTime } from "luxon";
+import { dateOnlyToUtc } from "../../config/clock";
 
 export type ProgressDay = { date: string; relapseLevel: string };
 export type Streaks = { cleanDays: number; recordDays: number };
 
-const isClean = (level: string) => level !== "relapse";
-
-// Calendar arithmetic uses Luxon dates rather than millisecond subtraction, which avoids DST mistakes.
-const previousDate = (date: string) => DateTime.fromISO(date, { zone: "utc" }).minus({ days: 1 }).toISODate()!;
-const nextDate = (date: string) => DateTime.fromISO(date, { zone: "utc" }).plus({ days: 1 }).toISODate()!;
-
 export function calculateStreaks(today: string, days: ProgressDay[]): Streaks {
-  // Sort and index only entries through today. Future entries cannot affect current or record streaks.
-  const ordered = [...days].filter((day) => day.date <= today).sort((a, b) => a.date.localeCompare(b.date));
-  const byDate = new Map(ordered.map((day) => [day.date, day]));
+  const ordered = days
+    .filter(day => day.date <= today)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(day => ({ entryDate: dateOnlyToUtc(day.date), relapseLevel: day.relapseLevel }));
+  return calculateOrderedStreaks(dateOnlyToUtc(today), ordered);
+}
 
-  // If today is missing, the current streak begins at yesterday. A missing or relapse start ends at zero.
-  let cleanDays = 0;
-  let cursor = byDate.has(today) ? today : previousDate(today);
-  while (true) {
-    const day = byDate.get(cursor);
-    if (!day || !isClean(day.relapseLevel)) break;
-    cleanDays++;
-    cursor = previousDate(cursor);
-  }
+// Dates are unique UTC midnights in ascending order through today, so DST cannot change the interval.
+const dayMs = 86_400_000;
 
-  // The record walks forward and resets on red entries or skipped calendar dates.
+export function calculateOrderedStreaks(
+  today: Date,
+  entries: readonly { entryDate: Date; relapseLevel: string }[],
+): Streaks {
   let run = 0;
   let recordDays = 0;
-  let prior: string | undefined;
-  for (const day of ordered) {
-    if (!isClean(day.relapseLevel) || (prior !== undefined && nextDate(prior) !== day.date)) run = 0;
-    if (isClean(day.relapseLevel)) run++;
+  let prior: number | undefined;
+  for (const entry of entries) {
+    const date = entry.entryDate.getTime();
+    if (prior !== undefined && date - prior !== dayMs) run = 0;
+    run = entry.relapseLevel === "relapse" ? 0 : run + 1;
     recordDays = Math.max(recordDays, run);
-    prior = day.date;
+    prior = date;
   }
+
+  // Yesterday's run stays current until today is logged.
+  const cleanDays = prior !== undefined && prior >= today.getTime() - dayMs ? run : 0;
   return { cleanDays, recordDays };
 }
